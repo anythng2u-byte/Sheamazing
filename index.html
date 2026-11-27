@@ -198,7 +198,7 @@ header{transition:box-shadow .3s}header.sc{box-shadow:0 6px 20px rgba(214,51,108
         <div class="row"><input id="p-price" type="number" class="inp" placeholder="سعر البيع"><input id="p-old" type="number" class="inp" placeholder="السعر القديم"><input id="p-stock" type="number" class="inp" placeholder="الكمية"></div>
         <input id="p-cost" type="number" class="inp" placeholder="سعر الكلفة (اختياري — للتقارير الداخلية)">
         <textarea id="p-desc" rows="3" class="inp" placeholder="وصف المنتج"></textarea>
-        <label style="display:block;border:2px dashed var(--line);border-radius:14px;padding:14px;text-align:center;color:var(--rose);font-weight:700;font-size:13px;cursor:pointer">📷 اختيار الصور (حتى 6)<input type="file" id="p-files" accept="image/*" multiple class="hidden" onchange="addImages(event)"></label>
+        <label style="display:block;border:2px dashed var(--line);border-radius:14px;padding:14px;text-align:center;color:var(--rose);font-weight:700;font-size:13px;cursor:pointer">📷 اختيار الصور (حتى 3 صور خفيفة)<input type="file" id="p-files" accept="image/*" multiple class="hidden" onchange="addImages(event)"></label>
         <div id="p-prev" class="pv"></div>
         <label style="font-size:13px"><input type="checkbox" id="p-hide"> إخفاء المنتج عن العملاء</label>
         <button id="p-save" class="btn" style="width:100%" onclick="saveProduct()">إضافة المنتج</button>
@@ -238,12 +238,10 @@ header{transition:box-shadow .3s}header.sc{box-shadow:0 6px 20px rgba(214,51,108
 import{initializeApp}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
 import{getFirestore,collection,getDocs,addDoc,deleteDoc,doc,updateDoc,getDoc,setDoc,runTransaction}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import{getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
-import{getStorage,ref,uploadString,getDownloadURL}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
 
 const app=initializeApp({apiKey:"AIzaSyBCOX3E3XC8tK1TggZJoOYzxEBRNlM8Sjg",authDomain:"sheamazing-68140.firebaseapp.com",projectId:"sheamazing-68140",storageBucket:"sheamazing-68140.firebasestorage.app",messagingSenderId:"1051950560889",appId:"1:1051950560889:web:595e2c4b808c43cfec86a8",measurementId:"G-HCN4GT84Q5"});
-const db=getFirestore(app);let auth=null,storage=null;
+const db=getFirestore(app);let auth=null;
 try{auth=getAuth(app)}catch(e){console.warn('Auth unavailable',e)}
-try{storage=getStorage(app)}catch(e){console.warn('Storage unavailable',e)}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Number(n||0).toLocaleString('en-US')+' د.ع';
@@ -456,40 +454,77 @@ window.exportCSV=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='orders.csv';a.click();
 };
 
-/* ---------- admin: products ---------- */
+/* ---------- admin: products (ضغط خفيف وتحديث سريع بدون إعادة معالجة الصور القديمة) ---------- */
+const MAX_IMGS=3;
 function renderAdminProducts(){
   $('a-prods').innerHTML=products.map(p=>`<div class="row" style="border:1px solid var(--line);border-radius:12px;padding:8px;justify-content:space-between"><div class="row" style="flex:1"><img src="${esc(p.images[0])}" style="width:44px;height:44px;border-radius:8px;object-fit:cover" alt="">
   <div style="font-size:12px"><b>${esc(p.name)}</b>${p.hidden?' <span style="color:#d12">(مخفي)</span>':''}<br>${fmt(p.price)} · المتبقي: <b style="color:${p.stock<=3?'#d12':'inherit'}">${p.stock}</b></div></div>
   <div class="row"><button class="btn sm soft" onclick="editProduct('${p.id}')">تعديل</button><button class="btn sm red" onclick="delProduct('${p.id}')">حذف</button></div></div>`).join('');
 }
-function drawPrev(){$('p-prev').innerHTML=imgs.map((s,i)=>`<div><img src="${esc(s)}" alt=""><button onclick="rmImg(${i})">×</button></div>`).join('')}
+function drawPrev(){$('p-prev').innerHTML=imgs.map((s,i)=>`<div><img src="${esc(s)}" alt=""><button type="button" onclick="rmImg(${i})">×</button></div>`).join('')}
 window.rmImg=i=>{imgs.splice(i,1);drawPrev()};
+const shrink=f=>new Promise((res,rej)=>{
+  const r=new FileReader();
+  r.onerror=rej;
+  r.onload=ev=>{
+    const im=new Image();
+    im.onerror=rej;
+    im.onload=()=>{
+      const W=560,s=Math.min(1,W/im.width);
+      const c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(im.width*s));
+      c.height=Math.max(1,Math.round(im.height*s));
+      c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+      res(c.toDataURL('image/jpeg',0.62));
+    };
+    im.src=ev.target.result;
+  };
+  r.readAsDataURL(f);
+});
 window.addImages=async e=>{
-  const files=[...e.target.files].slice(0,6-imgs.length);if(!files.length)return;toast('جاري معالجة الصور...');
-  for(const f of files)imgs.push(await shrink(f));drawPrev();e.target.value='';
+  const room=Math.max(0,MAX_IMGS-imgs.length);
+  const files=[...e.target.files].slice(0,room);
+  if(!files.length){e.target.value='';return toast(`الحد الأقصى ${MAX_IMGS} صور للمنتج`);}
+  toast('جاري ضغط الصور...');
+  for(const f of files){
+    try{imgs.push(await shrink(f));}catch{}
+  }
+  drawPrev();e.target.value='';
 };
-const shrink=f=>new Promise(res=>{const r=new FileReader();r.onload=ev=>{const im=new Image();im.onload=()=>{const W=700,s=Math.min(1,W/im.width),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.75))};im.src=ev.target.result};r.readAsDataURL(f)});
-async function uploadImgs(list){ // يرفع الصور الجديدة إلى Storage، وإذا فشل يحتفظ بها داخل المستند
-  return Promise.all(list.map(async(s,i)=>{if(!s.startsWith('data:'))return s;
-    try{const r=ref(storage,`products/${Date.now()}_${i}.jpg`);await uploadString(r,s,'data_url');return await getDownloadURL(r)}catch{return s}}));
+function syncLocalProduct(saved){
+  const idx=products.findIndex(x=>x.id===saved.id);
+  const normalized={...saved,images:saved.images?.length?saved.images:[saved.image||PH]};
+  if(idx>=0)products[idx]=normalized;else products.unshift(normalized);
+  renderGrid();if(isAdmin){renderAdminProducts();renderDash()}
 }
 window.saveProduct=async()=>{
   const id=$('p-id').value,name=$('p-name').value.trim(),price=Number($('p-price').value),old=Number($('p-old').value),cost=Math.max(0,Number($('p-cost').value)||0),stock=Math.max(0,Math.floor(Number($('p-stock').value)||0));
   if(!name||!(price>0))return toast('أدخلي اسم المنتج وسعراً صحيحاً');
   const b=$('p-save');b.disabled=true;b.textContent='جاري الحفظ...';
   try{
-    const images=await uploadImgs(imgs);
-    const data={name,category:$('p-cat').value,price,costPrice:cost,oldPrice:old>price?old:null,stock,description:$('p-desc').value.trim(),hidden:$('p-hide').checked,images:images.length?images:[PH],image:images[0]||PH};
-    if(id)await updateDoc(doc(db,'products',id),data);else await addDoc(collection(db,'products'),{...data,createdAt:Date.now()});
-    toast(id?'تم تحديث المنتج':'تمت إضافة المنتج');resetForm();await loadProducts();
-  }catch(e){toast('خطأ أثناء الحفظ: '+e.message)}
+    const cleanImgs=imgs.filter(Boolean).slice(0,MAX_IMGS);
+    const images=cleanImgs.length?cleanImgs:[PH];
+    const baseData={name,category:$('p-cat').value,price,costPrice:cost,oldPrice:old>price?old:null,stock,description:$('p-desc').value.trim(),hidden:$('p-hide').checked,images,image:images[0]};
+    if(id){
+      await updateDoc(doc(db,'products',id),baseData);
+      const prev=products.find(x=>x.id===id)||{};
+      syncLocalProduct({...prev,...baseData,id,createdAt:prev.createdAt||Date.now()});
+      toast('تم تحديث المنتج');
+    }else{
+      const createdAt=Date.now();
+      const refDoc=await addDoc(collection(db,'products'),{...baseData,createdAt});
+      syncLocalProduct({...baseData,id:refDoc.id,createdAt});
+      toast('تمت إضافة المنتج');
+    }
+    resetForm();
+  }catch(e){toast('خطأ أثناء الحفظ: '+(e.code||e.message))}
   finally{b.disabled=false;b.textContent=$('p-id').value?'حفظ التعديلات':'إضافة المنتج'}
 };
 window.editProduct=id=>{const p=products.find(x=>x.id===id);if(!p)return;
   $('p-id').value=id;$('p-name').value=p.name;$('p-cat').value=p.category||'عام';$('p-price').value=p.price;$('p-cost').value=p.costPrice||'';$('p-old').value=p.oldPrice||'';$('p-stock').value=p.stock;$('p-desc').value=p.description||'';$('p-hide').checked=!!p.hidden;
-  imgs=p.images.filter(s=>s!==PH);drawPrev();$('f-title').textContent='تعديل: '+p.name;$('f-cancel').classList.remove('hidden');$('p-save').textContent='حفظ التعديلات';$('m-admin').querySelector('.sheet').scrollTo({top:0,behavior:'smooth'})};
+  imgs=(p.images||[]).filter(s=>s&&s!==PH).slice(0,MAX_IMGS);drawPrev();$('f-title').textContent='تعديل: '+p.name;$('f-cancel').classList.remove('hidden');$('p-save').textContent='حفظ التعديلات';$('m-admin').querySelector('.sheet').scrollTo({top:0,behavior:'smooth'})};
 window.resetForm=()=>{['p-id','p-name','p-price','p-cost','p-old','p-stock','p-desc'].forEach(i=>$(i).value='');$('p-hide').checked=false;imgs=[];drawPrev();$('f-title').textContent='إضافة منتج';$('f-cancel').classList.add('hidden');$('p-save').textContent='إضافة المنتج'};
-window.delProduct=async id=>{if(!confirm('حذف هذا المنتج؟'))return;try{await deleteDoc(doc(db,'products',id));await loadProducts()}catch{toast('تعذر الحذف')}};
+window.delProduct=async id=>{if(!confirm('حذف هذا المنتج؟'))return;try{await deleteDoc(doc(db,'products',id));products=products.filter(x=>x.id!==id);renderGrid();if(isAdmin){renderAdminProducts();renderDash()}}catch{toast('تعذر الحذف')}};
 
 /* ---------- admin: settings ---------- */
 function fillSettingsForm(){
